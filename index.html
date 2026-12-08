@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>借還小管家｜社團器材借用逾期提醒</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root {
+    --bg: #f6f7fb; --card: #fff; --ink: #1f2430; --muted: #6b7280; --line: #e5e7eb;
+    --brand: #2f6fde; --red: #d93a3a; --orange: #e08a00; --gray: #8a8f99; --green: #1f9d55;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+         background: var(--bg); color: var(--ink); }
+  header { background: var(--brand); color: #fff; padding: 18px 24px; display: flex;
+           align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+  header h1 { margin: 0; font-size: 22px; }
+  header small { opacity: .85; }
+  main { max-width: 1080px; margin: 0 auto; padding: 20px 16px 48px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+          padding: 18px; margin-bottom: 16px; }
+  .banner { background: #fff7e0; border: 1px solid #f1d27a; border-radius: 10px;
+            padding: 10px 14px; margin-bottom: 16px; font-size: 14px; }
+  .error { background: #fdecec; border-color: #f3b4b4; }
+  .hidden { display: none !important; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+  label { display: flex; flex-direction: column; font-size: 13px; color: var(--muted); gap: 4px; }
+  input, select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+                  background: #fff; color: var(--ink); min-width: 120px; }
+  button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--brand);
+           background: var(--brand); color: #fff; cursor: pointer; }
+  button.ghost { background: #fff; color: var(--brand); }
+  button.danger { background: #fff; color: var(--red); border-color: #f0b8b8; padding: 4px 10px; }
+  button:disabled { opacity: .5; cursor: default; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px;
+           margin-bottom: 16px; }
+  .stat { border-radius: 12px; padding: 14px; background: var(--card); border: 2px solid var(--line);
+          cursor: pointer; text-align: left; color: var(--ink); }
+  .stat b { display: block; font-size: 28px; }
+  .stat.active { border-color: var(--brand); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; }
+  .scroll { overflow-x: auto; }
+  .badge { padding: 3px 10px; border-radius: 999px; font-size: 13px; color: #fff; display: inline-block; }
+  .s-待提醒 { background: var(--red); }
+  .s-今日到期 { background: var(--orange); }
+  .s-資料待檢查 { background: var(--gray); }
+  .s-不需提醒 { background: var(--green); }
+  .why { color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  h2 { font-size: 17px; margin: 0 0 12px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>借還小管家</h1>
+    <small>社團器材借用逾期提醒｜哪些器材已逾期且尚未歸還？</small>
+  </div>
+  <div id="who" class="hidden">
+    <span id="whoEmail"></span>
+    <button id="logoutBtn" class="ghost" style="margin-left:8px">登出</button>
+  </div>
+</header>
+
+<main>
+  <div id="banner" class="banner hidden"></div>
+
+  <!-- 登入 -->
+  <section id="loginView" class="card hidden" style="max-width:420px;margin:40px auto">
+    <h2>幹部登入</h2>
+    <p class="muted">只有在 Supabase 設為管理員的帳號可以查看借用紀錄。</p>
+    <form id="loginForm" class="row" style="flex-direction:column;align-items:stretch">
+      <label>Email<input id="email" type="email" required autocomplete="username"></label>
+      <label>密碼<input id="password" type="password" required autocomplete="current-password"></label>
+      <button type="submit">登入</button>
+    </form>
+  </section>
+
+  <!-- 主畫面 -->
+  <section id="appView" class="hidden">
+    <div class="card row">
+      <label>判斷日期（今天）<input id="judgeDate" type="date"></label>
+      <button id="todayBtn" class="ghost" type="button">今天</button>
+      <button id="testDateBtn" class="ghost" type="button">課堂測試日</button>
+      <span class="muted">規則：歸還日 &lt; 判斷日且未歸還 → 待提醒；歸還日 = 判斷日且未歸還 → 今日到期。</span>
+    </div>
+
+    <div class="stats" id="stats"></div>
+
+    <div class="card">
+      <h2>借用紀錄 <span id="filterLabel" class="muted"></span></h2>
+      <div class="scroll">
+        <table>
+          <thead><tr>
+            <th>借用編號</th><th>借用者代號</th><th>器材</th><th>借用日期</th>
+            <th>預計歸還</th><th>已歸還</th><th>提醒狀態</th><th></th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p id="empty" class="muted hidden">沒有資料。</p>
+    </div>
+
+    <div class="card">
+      <h2>新增借用</h2>
+      <form id="addForm" class="row">
+        <label>借用編號<input id="fNo" required placeholder="B009" maxlength="20"></label>
+        <label>借用者代號<input id="fCode" required placeholder="A01" pattern="[A-Z][0-9]{2}"
+               title="大寫英文字母＋兩位數字，例如 A01；不要填真名或電話"></label>
+        <label>器材<select id="fEquip" required></select></label>
+        <label>借用日期<input id="fBorrow" type="date" required></label>
+        <label>預計歸還日期<input id="fDue" type="date" required></label>
+        <button type="submit">新增</button>
+      </form>
+      <p class="muted">只用代號登記，不收真實姓名、電話（資料最小化）。</p>
+    </div>
+  </section>
+</main>
+
+<script>
+const STATUSES = ['待提醒', '今日到期', '資料待檢查', '不需提醒'];
+let cfg = {};
+let db = null;           // Supabase client；null 代表展示模式
+let equipment = [];      // [{id, name}]
+let records = [];        // [{id, record_no, borrower_code, equipment_id, borrow_date, due_date, returned}]
+let filter = null;
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function todayIn(tz) {
+  // 回傳指定時區的 yyyy-MM-dd
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' })
+    .format(new Date());
+}
+
+function isDateKey(v) {
+  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(new Date(v + 'T00:00:00Z'));
+}
+
+// 企劃書第 4 節的「判斷」規則：先驗證，再判斷
+function statusOf(r, idCount, judge) {
+  const id = String(r.record_no ?? '').trim();
+  if (id === '' || idCount[id] > 1) return ['資料待檢查', '借用編號空白或重複'];
+  if (!isDateKey(r.borrow_date) || !isDateKey(r.due_date)) return ['資料待檢查', '日期空白或無效'];
+  if (r.returned !== true && r.returned !== false) return ['資料待檢查', '已歸還未填'];
+  if (r.borrow_date > r.due_date) return ['資料待檢查', '借用日晚於歸還日'];
+  if (r.due_date < judge && r.returned === false) return ['待提醒', '逾期未還'];
+  if (r.due_date === judge && r.returned === false) return ['今日到期', ''];
+  return ['不需提醒', ''];
+}
+
+function render() {
+  const judge = $('judgeDate').value || todayIn(cfg.TIMEZONE);
+  const idCount = {};
+  records.forEach((r) => {
+    const id = String(r.record_no ?? '').trim();
+    if (id) idCount[id] = (idCount[id] || 0) + 1;
+  });
+  const order = Object.fromEntries(STATUSES.map((s, i) => [s, i]));
+  const list = records
+    .map((r) => ({ r, st: statusOf(r, idCount, judge) }))
+    .sort((a, b) => order[a.st[0]] - order[b.st[0]] || String(a.r.record_no).localeCompare(String(b.r.record_no)));
+
+  const counts = Object.fromEntries(STATUSES.map((s) => [s, 0]));
+  list.forEach((x) => counts[x.st[0]]++);
+  $('stats').innerHTML = STATUSES.map((s) =>
+    `<button class="stat ${filter === s ? 'active' : ''}" data-status="${s}">
+       <span class="badge s-${s}">${s}</span><b>${counts[s]}</b></button>`).join('');
+
+  const shown = filter ? list.filter((x) => x.st[0] === filter) : list;
+  $('filterLabel').textContent = filter ? `（只顯示：${filter}，再點一次取消）` : `（共 ${records.length} 筆）`;
+  const eqName = (id) => (equipment.find((e) => e.id === id) || {}).name || '？';
+  $('rows').innerHTML = shown.map(({ r, st }) => `
+    <tr>
+      <td>${esc(r.record_no)}</td>
+      <td>${esc(r.borrower_code)}</td>
+      <td>${esc(eqName(r.equipment_id))}</td>
+      <td>${esc(r.borrow_date || '（空白）')}</td>
+      <td>${esc(r.due_date || '（空白）')}</td>
+      <td><input type="checkbox" data-toggle="${r.id}" ${r.returned === true ? 'checked' : ''}
+           title="${r.returned == null ? '未填' : ''}"></td>
+      <td><span class="badge s-${st[0]}">${st[0]}</span>${st[1] ? `<span class="why">${esc(st[1])}</span>` : ''}</td>
+      <td><button class="danger" data-del="${r.id}">刪除</button></td>
+    </tr>`).join('');
+  $('empty').classList.toggle('hidden', shown.length > 0);
+}
+
+function showBanner(html, isError = false) {
+  $('banner').innerHTML = html;
+  $('banner').classList.toggle('error', isError);
+  $('banner').classList.remove('hidden');
+}
+
+// ---------- 資料存取（Supabase 或展示模式） ----------
+
+async function loadAll() {
+  if (!db) return render();
+  const [eq, rec] = await Promise.all([
+    db.from('equipment').select('id, name').order('id'),
+    db.from('borrow_records').select('id, record_no, borrower_code, equipment_id, borrow_date, due_date, returned').order('id'),
+  ]);
+  if (eq.error || rec.error) return showBanner('讀取資料失敗：' + esc((eq.error || rec.error).message), true);
+  equipment = eq.data;
+  records = rec.data;
+  if (equipment.length === 0) {
+    showBanner('看不到任何資料：這個帳號可能還不是管理員。請在 Supabase 把你的 UID 加進 admins 資料表（見 README）。', true);
+  }
+  fillEquipSelect();
+  render();
+}
+
+async function addRecord(row) {
+  if (!db) {
+    records.push({ ...row, id: Date.now() });
+    return render();
+  }
+  const { error } = await db.from('borrow_records').insert(row);
+  if (error) return alert('新增失敗：' + error.message);
+  await loadAll();
+}
+
+async function setReturned(id, value) {
+  if (!db) {
+    records.find((r) => r.id === id).returned = value;
+    return render();
+  }
+  const { error } = await db.from('borrow_records').update({ returned: value }).eq('id', id);
+  if (error) alert('更新失敗：' + error.message);
+  await loadAll();
+}
+
+async function deleteRecord(id) {
+  const r = records.find((x) => x.id === id);
+  if (!confirm(`確定刪除借用編號 ${r ? r.record_no : ''} 這筆紀錄？`)) return;
+  if (!db) {
+    records = records.filter((x) => x.id !== id);
+    return render();
+  }
+  const { error } = await db.from('borrow_records').delete().eq('id', id);
+  if (error) alert('刪除失敗：' + error.message);
+  await loadAll();
+}
+
+function fillEquipSelect() {
+  $('fEquip').innerHTML = equipment.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join('');
+}
+
+// 展示模式：還沒設定 Supabase 時，用企劃書附錄 A 的虛構資料讓你先看畫面
+function loadDemo() {
+  equipment = ['相機', '錄音筆', '投影機', '腳架', '麥克風', '平板電腦'].map((name, i) => ({ id: i + 1, name }));
+  const E = Object.fromEntries(equipment.map((e) => [e.name, e.id]));
+  records = [
+    ['B001', 'A01', '相機', '2026-10-20', '2026-10-26', false],
+    ['B002', 'A02', '錄音筆', '2026-10-22', '2026-10-29', false],
+    ['B003', 'A03', '投影機', '2026-10-18', '2026-10-25', true],
+    ['B004', 'A04', '腳架', '2026-10-25', '2026-10-27', false],
+    ['B005', 'A05', '麥克風', '2026-10-24', null, false],
+    ['B006', 'A01', '平板電腦', '2026-10-28', '2026-10-26', false],
+    ['B007', 'A02', '相機', '2026-10-21', '2026-10-24', null],
+    ['B008', 'A03', '錄音筆', '2026-10-15', '2026-10-20', false],
+    ['B008', 'A04', '腳架', '2026-10-23', '2026-10-30', false],
+  ].map(([record_no, borrower_code, eq, borrow_date, due_date, returned], i) =>
+    ({ id: i + 1, record_no, borrower_code, equipment_id: E[eq], borrow_date, due_date, returned }));
+  fillEquipSelect();
+}
+
+// ---------- 畫面切換 ----------
+
+function showApp(email) {
+  $('loginView').classList.add('hidden');
+  $('appView').classList.remove('hidden');
+  if (email) {
+    $('whoEmail').textContent = email;
+    $('who').classList.remove('hidden');
+  }
+}
+
+function showLogin() {
+  $('appView').classList.add('hidden');
+  $('who').classList.add('hidden');
+  $('loginView').classList.remove('hidden');
+}
+
+// ---------- 事件 ----------
+
+$('judgeDate').addEventListener('change', render);
+$('todayBtn').onclick = () => { $('judgeDate').value = todayIn(cfg.TIMEZONE); render(); };
+$('testDateBtn').onclick = () => { $('judgeDate').value = cfg.CLASS_TEST_DATE; render(); };
+
+$('stats').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-status]');
+  if (!b) return;
+  filter = filter === b.dataset.status ? null : b.dataset.status;
+  render();
+});
+
+$('rows').addEventListener('change', (e) => {
+  if (e.target.dataset.toggle) setReturned(Number(e.target.dataset.toggle), e.target.checked);
+});
+$('rows').addEventListener('click', (e) => {
+  if (e.target.dataset.del) deleteRecord(Number(e.target.dataset.del));
+});
+
+$('fCode').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase(); });
+
+$('addForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const row = {
+    record_no: $('fNo').value.trim(),
+    borrower_code: $('fCode').value.trim().toUpperCase(),
+    equipment_id: Number($('fEquip').value),
+    borrow_date: $('fBorrow').value,
+    due_date: $('fDue').value,
+    returned: false,
+  };
+  if (row.borrow_date > row.due_date) {
+    if (!confirm('借用日期晚於預計歸還日期，這筆會被標成「資料待檢查」。仍要新增嗎？')) return;
+  }
+  addRecord(row);
+  e.target.reset();
+});
+
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const { error } = await db.auth.signInWithPassword({ email: $('email').value, password: $('password').value });
+  if (error) alert('登入失敗：' + error.message);
+});
+
+$('logoutBtn').onclick = () => db && db.auth.signOut();
+
+// ---------- 啟動 ----------
+
+async function start() {
+  try {
+    cfg = await (await fetch('config.json', { cache: 'no-store' })).json();
+  } catch (err) {
+    cfg = {};
+  }
+  cfg.TIMEZONE = cfg.TIMEZONE || 'Asia/Taipei';
+  cfg.CLASS_TEST_DATE = cfg.CLASS_TEST_DATE || '2026-10-27';
+  $('judgeDate').value = todayIn(cfg.TIMEZONE);
+
+  const url = cfg.SUPABASE_URL || '';
+  const key = cfg.SUPABASE_ANON_KEY || '';
+  const configured = /^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(url) && key.length > 20;
+
+  if (key.startsWith('sb_secret_') || /service_role/.test(atobSafe(key.split('.')[1]))) {
+    showBanner('⚠️ config.json 裡放的是 <b>secret / service_role 金鑰</b>，任何人打開網站都看得到它並能繞過所有權限。' +
+               '請立刻到 Supabase 換掉（Rotate）這把金鑰，並改用 anon 或 publishable 金鑰。', true);
+    return;
+  }
+
+  if (!configured || !window.supabase) {
+    showBanner('目前是<b>展示模式</b>：還沒在 config.json 填入 Supabase 網址與金鑰，畫面用的是企劃書附錄 A 的虛構資料，重新整理後修改會消失。' +
+               '按「課堂測試日」可以看到 9 筆測試案例的判斷結果。');
+    loadDemo();
+    showApp();
+    render();
+    return;
+  }
+
+  db = window.supabase.createClient(url, key);
+  db.auth.onAuthStateChange((_event, session) => {
+    if (session) {
+      showApp(session.user.email);
+      loadAll();
+    } else {
+      showLogin();
+    }
+  });
+}
+
+function atobSafe(s) {
+  try { return atob((s || '').replace(/-/g, '+').replace(/_/g, '/')); } catch (e) { return ''; }
+}
+
+start();
+</script>
+</body>
+</html>
