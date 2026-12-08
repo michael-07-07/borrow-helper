@@ -69,9 +69,9 @@
   <div id="banner" class="banner hidden"></div>
 
   <!-- 登入 -->
-  <section id="loginView" class="card hidden" style="max-width:420px;margin:40px auto">
+  <section id="loginView" class="card hidden">
     <h2>幹部登入</h2>
-    <p class="muted">只有在 Supabase 設為管理員的帳號可以查看借用紀錄。</p>
+    <p class="muted">目前是訪客唯讀模式。管理員登入後才能新增、勾選歸還、刪除紀錄。</p>
     <form id="loginForm" class="row" style="flex-direction:column;align-items:stretch">
       <label>Email<input id="email" type="email" required autocomplete="username"></label>
       <label>密碼<input id="password" type="password" required autocomplete="current-password"></label>
@@ -104,7 +104,7 @@
       <p id="empty" class="muted hidden">沒有資料。</p>
     </div>
 
-    <div class="card">
+    <div class="card" id="addCard">
       <h2>新增借用</h2>
       <form id="addForm" class="row">
         <label>借用編號<input id="fNo" required placeholder="B009" maxlength="20"></label>
@@ -127,6 +127,7 @@ let db = null;           // Supabase client；null 代表展示模式
 let equipment = [];      // [{id, name}]
 let records = [];        // [{id, record_no, borrower_code, equipment_id, borrow_date, due_date, returned}]
 let filter = null;
+let readOnly = false;    // 訪客唯讀：沒登入時只能看
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
@@ -183,9 +184,9 @@ function render() {
       <td>${esc(r.borrow_date || '（空白）')}</td>
       <td>${esc(r.due_date || '（空白）')}</td>
       <td><input type="checkbox" data-toggle="${r.id}" ${r.returned === true ? 'checked' : ''}
-           title="${r.returned == null ? '未填' : ''}"></td>
+           ${readOnly ? 'disabled' : ''} title="${r.returned == null ? '未填' : ''}"></td>
       <td><span class="badge s-${st[0]}">${st[0]}</span>${st[1] ? `<span class="why">${esc(st[1])}</span>` : ''}</td>
-      <td><button class="danger" data-del="${r.id}">刪除</button></td>
+      <td>${readOnly ? '' : `<button class="danger" data-del="${r.id}">刪除</button>`}</td>
     </tr>`).join('');
   $('empty').classList.toggle('hidden', shown.length > 0);
 }
@@ -207,7 +208,7 @@ async function loadAll() {
   if (eq.error || rec.error) return showBanner('讀取資料失敗：' + esc((eq.error || rec.error).message), true);
   equipment = eq.data;
   records = rec.data;
-  if (equipment.length === 0) {
+  if (equipment.length === 0 && !readOnly) {
     showBanner('看不到任何資料：這個帳號可能還不是管理員。請在 Supabase 把你的 UID 加進 admins 資料表（見 README）。', true);
   }
   fillEquipSelect();
@@ -366,12 +367,12 @@ async function start() {
 
   db = window.supabase.createClient(url, key);
   db.auth.onAuthStateChange((_event, session) => {
-    if (session) {
-      showApp(session.user.email);
-      loadAll();
-    } else {
-      showLogin();
-    }
+    readOnly = !session;
+    showApp(session ? session.user.email : null);
+    $('who').classList.toggle('hidden', !session);
+    $('loginView').classList.toggle('hidden', !!session);
+    $('addCard').classList.toggle('hidden', readOnly);
+    loadAll();
   });
 }
 
