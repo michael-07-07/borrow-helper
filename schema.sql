@@ -101,3 +101,9 @@ where not exists (select 1 from public.borrow_records);
 --    把下面的 0000… 換成你的 UID，刪掉最前面的「-- 」，只選取這一行再 Run
 -- =============================================================
 -- insert into public.admins (user_id, note) values ('00000000-0000-0000-0000-000000000000', '社團器材管理員') on conflict do nothing;
+-- 7. 訪客唯讀：資料都是虛構代號，開放所有人「只看」，新增／修改／刪除仍限管理員
+drop policy if exists "public read equipment" on public.equipment;
+create policy "public read equipment" on public.equipment for select to anon, authenticated using (true);
+drop policy if exists "public read records" on public.borrow_records;
+create policy "public read records" on public.borrow_records for select to anon, authenticated using (true);
+grant select on public.equipment, public.borrow_records to anon;
